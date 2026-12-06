@@ -1,80 +1,70 @@
-import json, os, socket, struct, time
+import json, os, re, subprocess, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-def dns_query(server, timeout=4.0):
-    # minimal DNS A query for example.com
-    tid = 0x1234
-    hdr = struct.pack(">HHHHHH", tid, 0x0100, 1, 0, 0, 0)
-    q = b""
-    for part in "example.com".split("."):
-        q += bytes([len(part)]) + part.encode()
-    q += b"\x00" + struct.pack(">HH", 1, 1)
-    pkt = hdr + q
-    t0 = time.time()
+def sh(cmd, timeout=30, cwd=None):
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(timeout)
-        s.sendto(pkt, (server, 53))
-        data, _ = s.recvfrom(2048)
-        ms = int((time.time() - t0) * 1000)
-        ok = len(data) >= 12 and struct.unpack(">H", data[:2])[0] == tid
-        return {"server": server, "udp53": "ok" if ok else "bad-response",
-                "bytes": len(data), "ms": ms}
-    except Exception as e:
-        return {"server": server, "udp53": "fail", "error": type(e).__name__ + ": " + str(e),
-                "ms": int((time.time() - t0) * 1000)}
-    finally:
-        try: s.close()
-        except Exception: pass
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except subprocess.TimeoutExpired:
+        return -1, "timeout"
 
-def tcp_check(host, port, timeout=4.0):
-    t0 = time.time()
-    try:
-        s = socket.create_connection((host, port), timeout=timeout)
-        s.close()
-        return {"host": host, "port": port, "tcp": "ok", "ms": int((time.time() - t0) * 1000)}
-    except Exception as e:
-        return {"host": host, "port": port, "tcp": "fail", "error": type(e).__name__ + ": " + str(e)}
+def trace_via_socks(port, tries=10):
+    for _ in range(tries):
+        rc, out = sh(f"curl -s --max-time 8 --socks5-hostname 127.0.0.1:{port} https://www.cloudflare.com/cdn-cgi/trace", timeout=12)
+        if rc == 0 and "ip=" in out:
+            d = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+            return {"ok": True, "ip": d.get("ip"), "loc": d.get("loc"), "colo": d.get("colo"), "warp": d.get("warp")}
+        time.sleep(2)
+    return {"ok": False, "last": out[-200:] if out else "", "rc": rc}
 
-def udp_echo_check(host, port, payload=b"ping", timeout=4.0):
-    # send a UDP datagram; most WG endpoints won't reply to garbage, so
-    # 'sent-no-reply' is inconclusive for that host, errors are informative.
+SS_CONF = """[Interface]
+Address = 10.14.0.2/16
+PrivateKey = {key}
+[Peer]
+PublicKey = Lxg3jAOKcBA9tGBtB6vEWMFl5LUEB6AwOpuniYn1cig=
+Endpoint = nl-ams.prod.surfshark.com:51820
+AllowedIPs = 0.0.0.0/0
+[SocksTunnel]
+BindAddress = 127.0.0.1:41001
+"""
+
+def test_surfshark():
+    key = os.environ.get("SS_PRIVATE_KEY", "")
+    if not key:
+        return {"ok": False, "error": "SS_PRIVATE_KEY not set"}
+    with open("/tmp/ss.conf", "w") as f:
+        f.write(SS_CONF.format(key=key))
+    p = subprocess.Popen(["wireproxy", "-c", "/tmp/ss.conf"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        ip = socket.gethostbyname(host)
-    except Exception as e:
-        return {"host": host, "resolve": "fail", "error": str(e)}
-    t0 = time.time()
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(timeout)
-        s.sendto(payload, (ip, port))
-        try:
-            data, _ = s.recvfrom(2048)
-            return {"host": host, "ip": ip, "port": port, "udp": "reply", "bytes": len(data),
-                    "ms": int((time.time() - t0) * 1000)}
-        except socket.timeout:
-            return {"host": host, "ip": ip, "port": port, "udp": "sent-no-reply (inconclusive)",
-                    "ms": int((time.time() - t0) * 1000)}
-    except Exception as e:
-        return {"host": host, "ip": ip, "port": port, "udp": "fail",
-                "error": type(e).__name__ + ": " + str(e)}
+        return trace_via_socks(41001)
     finally:
-        try: s.close()
-        except Exception: pass
+        p.terminate()
+
+def test_warp():
+    os.makedirs("/tmp/warp", exist_ok=True)
+    if not os.path.exists("/tmp/warp/wgcf-profile.conf"):
+        rc, out = sh("wgcf register --accept-tos", timeout=60, cwd="/tmp/warp")
+        if rc != 0:
+            return {"ok": False, "step": "register", "error": out[-300:]}
+        rc, out = sh("wgcf generate", timeout=30, cwd="/tmp/warp")
+        if rc != 0:
+            return {"ok": False, "step": "generate", "error": out[-300:]}
+    prof = open("/tmp/warp/wgcf-profile.conf").read()
+    conf = prof + "\n[SocksTunnel]\nBindAddress = 127.0.0.1:41002\n"
+    with open("/tmp/warp.conf", "w") as f:
+        f.write(conf)
+    p = subprocess.Popen(["wireproxy", "-c", "/tmp/warp.conf"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return trace_via_socks(41002)
+    finally:
+        p.terminate()
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/probe"):
-            body = {
-                "dns_udp": [dns_query("1.1.1.1"), dns_query("8.8.8.8")],
-                "tcp": [tcp_check("1.1.1.1", 443)],
-                "wg_endpoints": [
-                    udp_echo_check("nl-ams.prod.surfshark.com", 51820),
-                    udp_echo_check("engage.cloudflareclient.com", 2408),
-                ],
-            }
+        if self.path.startswith("/wgtest"):
+            body = {"surfshark_nl": test_surfshark(), "warp": test_warp()}
         else:
-            body = {"ok": True, "service": "dc-proxy-probe"}
+            body = {"ok": True, "service": "dc-proxy-probe", "ss_key_set": bool(os.environ.get("SS_PRIVATE_KEY"))}
         raw = json.dumps(body).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
