@@ -59,9 +59,25 @@ def test_warp():
     finally:
         p.terminate()
 
+def debug():
+    out = {}
+    rc, o = sh("ls -l /usr/local/bin/ | grep -E 'wireproxy|wgcf'; file /usr/local/bin/wireproxy /usr/local/bin/wgcf 2>/dev/null || true", timeout=15)
+    out["bin"] = o[-500:]
+    key = os.environ.get("SS_PRIVATE_KEY", "")
+    if key:
+        with open("/tmp/ss.conf", "w") as f:
+            f.write(SS_CONF.format(key=key))
+        rc, o = sh("timeout 6 wireproxy -c /tmp/ss.conf 2>&1 | head -30", timeout=15)
+        out["wireproxy_ss"] = o[-800:]
+    rc, o = sh("timeout 20 wgcf status 2>&1 | head -5", timeout=25, cwd="/tmp")
+    out["wgcf"] = o[-300:]
+    return out
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/wgtest"):
+        if self.path.startswith("/debug"):
+            body = debug()
+        elif self.path.startswith("/wgtest"):
             body = {"surfshark_nl": test_surfshark(), "warp": test_warp()}
         else:
             body = {"ok": True, "service": "dc-proxy-probe", "ss_key_set": bool(os.environ.get("SS_PRIVATE_KEY"))}
