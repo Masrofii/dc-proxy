@@ -89,9 +89,27 @@ def socksdebug():
     p.terminate()
     return out
 
+def ssdebug():
+    out = {}
+    key = os.environ.get("SS_PRIVATE_KEY", "")
+    with open("/tmp/ss.conf", "w") as f:
+        f.write(SS_CONF.format(key=key, section="Socks5"))
+    with open("/tmp/wp2.log", "w") as lf:
+        p = subprocess.Popen(["wireproxy", "-c", "/tmp/ss.conf", "-i", "127.0.0.1:9080"], stdout=lf, stderr=lf)
+    time.sleep(9)
+    out["alive"] = p.poll() is None
+    rc, o = sh("curl -s --max-time 6 http://127.0.0.1:9080/metrics", timeout=10)
+    out["metrics"] = o[-900:]
+    rc, o = sh("curl -s -o /dev/null -w '%{http_code}' --max-time 10 --socks5-hostname 127.0.0.1:41001 http://1.1.1.1/", timeout=15)
+    out["http_via_tunnel_1.1.1.1"] = o[-100:]
+    p.terminate()
+    return out
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/socksdebug"):
+        if self.path.startswith("/ssdebug"):
+            body = ssdebug()
+        elif self.path.startswith("/socksdebug"):
             body = socksdebug()
         elif self.path.startswith("/debug"):
             body = debug()
