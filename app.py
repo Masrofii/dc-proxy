@@ -73,9 +73,27 @@ def debug():
     out["wgcf"] = o[-300:]
     return out
 
+def socksdebug():
+    out = {}
+    key = os.environ.get("SS_PRIVATE_KEY", "")
+    with open("/tmp/ss.conf", "w") as f:
+        f.write(SS_CONF.format(key=key))
+    with open("/tmp/wp.log", "w") as lf:
+        p = subprocess.Popen(["wireproxy", "-c", "/tmp/ss.conf"], stdout=lf, stderr=lf)
+    time.sleep(5)
+    out["alive"] = p.poll() is None
+    rc, o = sh("cat /proc/net/tcp | awk 'NR>1 {print $2}' | head -20; echo ---; curl -v --max-time 8 --socks5-hostname 127.0.0.1:41001 https://www.cloudflare.com/cdn-cgi/trace 2>&1 | head -25", timeout=20)
+    out["net"] = o[-1200:]
+    rc, o = sh("tail -5 /tmp/wp.log", timeout=10)
+    out["wp_log_tail"] = o[-500:]
+    p.terminate()
+    return out
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/debug"):
+        if self.path.startswith("/socksdebug"):
+            body = socksdebug()
+        elif self.path.startswith("/debug"):
             body = debug()
         elif self.path.startswith("/wgtest"):
             body = {"surfshark_nl": test_surfshark(), "warp": test_warp()}
