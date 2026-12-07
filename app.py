@@ -24,7 +24,7 @@ PrivateKey = {key}
 PublicKey = Lxg3jAOKcBA9tGBtB6vEWMFl5LUEB6AwOpuniYn1cig=
 Endpoint = nl-ams.prod.surfshark.com:51820
 AllowedIPs = 0.0.0.0/0
-[SocksTunnel]
+[{section}]
 BindAddress = 127.0.0.1:41001
 """
 
@@ -33,7 +33,7 @@ def test_surfshark():
     if not key:
         return {"ok": False, "error": "SS_PRIVATE_KEY not set"}
     with open("/tmp/ss.conf", "w") as f:
-        f.write(SS_CONF.format(key=key))
+        f.write(SS_CONF.format(key=key, section="Socks5"))
     p = subprocess.Popen(["wireproxy", "-c", "/tmp/ss.conf"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         return trace_via_socks(41001)
@@ -50,7 +50,7 @@ def test_warp():
         if rc != 0:
             return {"ok": False, "step": "generate", "error": out[-300:]}
     prof = open("/tmp/warp/wgcf-profile.conf").read()
-    conf = prof + "\n[SocksTunnel]\nBindAddress = 127.0.0.1:41002\n"
+    conf = prof + "\n[Socks5]\nBindAddress = 127.0.0.1:41002\n"
     with open("/tmp/warp.conf", "w") as f:
         f.write(conf)
     p = subprocess.Popen(["wireproxy", "-c", "/tmp/warp.conf"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -77,7 +77,7 @@ def socksdebug():
     out = {}
     key = os.environ.get("SS_PRIVATE_KEY", "")
     with open("/tmp/ss.conf", "w") as f:
-        f.write(SS_CONF.format(key=key))
+        f.write(SS_CONF.format(key=key, section="Socks5"))
     with open("/tmp/wp.log", "w") as lf:
         p = subprocess.Popen(["wireproxy", "-c", "/tmp/ss.conf"], stdout=lf, stderr=lf)
     time.sleep(5)
