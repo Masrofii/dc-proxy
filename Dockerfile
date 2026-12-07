@@ -5,5 +5,5 @@ RUN tar -xzf /tmp/wp.tar.gz -C /usr/local/bin/ && chmod +x /usr/local/bin/wirepr
 ADD https://github.com/ViRb3/wgcf/releases/download/v2.2.30/wgcf_2.2.30_linux_amd64 /usr/local/bin/wgcf
 RUN chmod +x /usr/local/bin/wgcf
 WORKDIR /app
-COPY app.py .
-CMD ["python3", "app.py"]
+COPY app.py gateway.py exits.json ./
+CMD ["python3", "gateway.py"]
