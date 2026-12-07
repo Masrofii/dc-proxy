@@ -117,6 +117,14 @@ UAE `ae-dub`, Turkey `tr-ist`, Germany country code `de`.
 - Surfshark and WARP exits are shared consumer VPN IPs. They are fine
   for country targeting and sticky sessions, but they are not clean
   residential IPs.
+- **Geo databases disagree on VPN IPs.** Country targeting selects the
+  right Surfshark server, but each website locates the exit IP with its
+  own database, and the databases do not agree. Measured 2026-12-07
+  (exit IP, then ip-api / db-ip / ipinfo+Cloudflare): PL 45.128.38.148
+  = Poland in all of them. AE 192.228.119.18 = UAE / USA / Italy.
+  NP 194.169.170.55 = Nepal / Nepal / Singapore. EG 62.197.147.70 =
+  Egypt / Egypt / France. Nothing in the gateway can change which
+  country a given website's database reports.
 
 ## Operations
 
